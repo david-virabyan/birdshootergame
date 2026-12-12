@@ -1,0 +1,646 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Птица-стрелок 3D</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      overflow: hidden;
+      background: #101923;
+      font-family: "Trebuchet MS", Arial, sans-serif;
+    }
+
+    #game {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      cursor: none;
+      touch-action: none;
+    }
+
+    #crosshair {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      width: 24px;
+      height: 24px;
+      display: none;
+      transform: translate(-50%, -50%);
+      border: 2px solid #fff36b;
+      border-radius: 50%;
+      box-shadow: 0 0 4px #111, inset 0 0 4px #111;
+      pointer-events: none;
+    }
+
+    #crosshair::before,
+    #crosshair::after {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      content: "";
+      background: #fff36b;
+      box-shadow: 0 0 3px #111;
+      transform: translate(-50%, -50%);
+    }
+
+    #crosshair::before {
+      width: 34px;
+      height: 2px;
+    }
+
+    #crosshair::after {
+      width: 2px;
+      height: 34px;
+    }
+
+    #hud {
+      position: fixed;
+      top: 16px;
+      left: 50%;
+      display: flex;
+      gap: 24px;
+      transform: translateX(-50%);
+      color: white;
+      font-size: 22px;
+      font-weight: 900;
+      text-shadow: 0 2px 4px #17202a, 2px 0 #17202a, -2px 0 #17202a;
+      pointer-events: none;
+    }
+
+    #overlay {
+      position: fixed;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      pointer-events: none;
+    }
+
+    #card {
+      width: min(390px, calc(100vw - 32px));
+      padding: 24px;
+      border: 3px solid #6b5034;
+      border-radius: 18px;
+      background: rgba(245, 224, 172, 0.96);
+      color: #493927;
+      text-align: center;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+    }
+
+    #card h1 {
+      margin: 0 0 12px;
+      font-size: 30px;
+    }
+
+    #card p {
+      margin: 8px 0;
+      font-size: 18px;
+      font-weight: 700;
+    }
+
+    #restart {
+      display: none;
+      margin-top: 16px;
+      font-size: 18px;
+      font-weight: 900;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="game" aria-label="Трёхмерная игра Птица-стрелок"></canvas>
+  <div id="crosshair" aria-hidden="true"></div>
+  <div id="hud">
+    <span>СЧЁТ: <span id="score">0</span></span>
+    <span>HP: <span id="health">3</span></span>
+  </div>
+  <div id="overlay">
+    <div id="card">
+      <h1 id="cardTitle">ПТИЦА-СТРЕЛОК 3D</h1>
+      <p id="cardMessage">Стрелки — летать по комнате</p>
+      <p id="cardHint">Щёлкни, чтобы закрепить мышь. ЛКМ — стрелять.</p>
+      <p id="restart">Щёлкни или нажми стрелку, чтобы начать заново</p>
+    </div>
+  </div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script>
+    (() => {
+      const canvas = document.getElementById("game");
+      const overlay = document.getElementById("overlay");
+      const cardTitle = document.getElementById("cardTitle");
+      const cardMessage = document.getElementById("cardMessage");
+      const cardHint = document.getElementById("cardHint");
+      const restartMessage = document.getElementById("restart");
+      const crosshair = document.getElementById("crosshair");
+      const scoreLabel = document.getElementById("score");
+      const healthLabel = document.getElementById("health");
+
+      if (!window.THREE) {
+        cardTitle.textContent = "НЕ УДАЛОСЬ ЗАГРУЗИТЬ 3D";
+        cardMessage.textContent = "Проверь подключение к интернету и обнови страницу.";
+        cardHint.textContent = "";
+        return;
+      }
+
+      const THREE = window.THREE;
+      const ARENA = 12;
+      const LIMIT = 10.5;
+      const MIN_FLIGHT_HEIGHT = 0.65;
+      const MAX_FLIGHT_HEIGHT = 6.1;
+      const birdHeight = 1.5;
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x9bdce6);
+      scene.fog = new THREE.Fog(0x9bdce6, 28, 52);
+
+      const camera = new THREE.PerspectiveCamera(62, 1, 0.1, 100);
+      const aimDirection = new THREE.Vector3(0, -0.1, -1).normalize();
+      let yaw = 0;
+      let pitch = -0.1;
+
+      const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.outputEncoding = THREE.sRGBEncoding;
+      renderer.setClearColor(0x9bdce6);
+
+      scene.add(new THREE.HemisphereLight(0xe4f8ff, 0x34472d, 0.75));
+      const sunlight = new THREE.DirectionalLight(0xfff2d4, 0.9);
+      sunlight.position.set(-7, 18, 12);
+      sunlight.castShadow = true;
+      sunlight.shadow.mapSize.set(1024, 1024);
+      sunlight.shadow.camera.left = -18;
+      sunlight.shadow.camera.right = 18;
+      sunlight.shadow.camera.top = 18;
+      sunlight.shadow.camera.bottom = -18;
+      scene.add(sunlight);
+
+      const floor = new THREE.Mesh(
+        new THREE.PlaneGeometry(ARENA * 2, ARENA * 2),
+        new THREE.MeshStandardMaterial({ color: 0x71b77b, roughness: 0.92 })
+      );
+      floor.rotation.x = -Math.PI / 2;
+      floor.position.y = -0.08;
+      floor.receiveShadow = true;
+      scene.add(floor);
+
+      const grid = new THREE.GridHelper(ARENA * 2, 24, 0x347d50, 0x9bd49a);
+      grid.position.y = -0.04;
+      scene.add(grid);
+
+      function addWall(width, height, depth, x, y, z, color) {
+        const faceColors = [color, 0x426a74, 0x9bc4c6, 0x344e59, 0x547b82, 0x3c5962];
+        const wall = new THREE.Mesh(
+          new THREE.BoxGeometry(width, height, depth),
+          [
+            new THREE.MeshStandardMaterial({ color: faceColors[0], roughness: 0.78 }),
+            new THREE.MeshStandardMaterial({ color: faceColors[1], roughness: 0.86 }),
+            new THREE.MeshStandardMaterial({ color: faceColors[2], roughness: 0.72 }),
+            new THREE.MeshStandardMaterial({ color: faceColors[3], roughness: 0.92 }),
+            new THREE.MeshStandardMaterial({ color: faceColors[4], roughness: 0.82 }),
+            new THREE.MeshStandardMaterial({ color: faceColors[5], roughness: 0.9 })
+          ]
+        );
+        wall.position.set(x, y, z);
+        wall.castShadow = true;
+        wall.receiveShadow = true;
+        scene.add(wall);
+        return wall;
+      }
+
+      function addWallTrim(width, height, depth, x, y, z, color) {
+        const trim = new THREE.Mesh(
+          new THREE.BoxGeometry(width, height, depth),
+          new THREE.MeshStandardMaterial({ color, roughness: 0.68, metalness: 0.08 })
+        );
+        trim.position.set(x, y, z);
+        trim.castShadow = true;
+        trim.receiveShadow = true;
+        scene.add(trim);
+      }
+
+      addWall(ARENA * 2, 7, 0.8, 0, 3.5, -ARENA, 0x54818a);
+      addWall(0.8, 7, ARENA * 2, -ARENA, 3.5, 0, 0x477780);
+      addWall(0.8, 7, ARENA * 2, ARENA, 3.5, 0, 0x3e6e7c);
+      addWallTrim(ARENA * 2 + 0.5, 0.35, 1.05, 0, 7.08, -ARENA, 0xb6d8c6);
+      addWallTrim(1.05, 0.35, ARENA * 2 + 0.5, -ARENA, 7.08, 0, 0x9fc9bd);
+      addWallTrim(1.05, 0.35, ARENA * 2 + 0.5, ARENA, 7.08, 0, 0x82b3ad);
+      for (let x = -8; x <= 8; x += 4) {
+        addWallTrim(0.2, 6.7, 0.92, x, 3.5, -ARENA + 0.04, 0x719ba0);
+      }
+
+      const birdMaterial = new THREE.MeshStandardMaterial({
+        color: 0x39bd48,
+        roughness: 0.38,
+        metalness: 0.04
+      });
+      const wingMaterial = new THREE.MeshStandardMaterial({ color: 0x9be96d, roughness: 0.45 });
+      const beakMaterial = new THREE.MeshStandardMaterial({ color: 0xffa52f, roughness: 0.42 });
+      const eyeMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.2 });
+      const pupilMaterial = new THREE.MeshStandardMaterial({ color: 0x20232b, roughness: 0.25 });
+      const bodyGeometry = new THREE.SphereGeometry(0.55, 24, 16);
+      const wingGeometry = new THREE.SphereGeometry(0.36, 16, 12);
+      const eyeGeometry = new THREE.SphereGeometry(0.13, 16, 12);
+      const pupilGeometry = new THREE.SphereGeometry(0.065, 12, 8);
+      const beakGeometry = new THREE.ConeGeometry(0.2, 0.48, 7);
+      const tailGeometry = new THREE.ConeGeometry(0.14, 0.38, 6);
+
+      function addPart(group, geometry, material, position, scale) {
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.position.set(position[0], position[1], position[2]);
+        mesh.scale.set(scale[0], scale[1], scale[2]);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        group.add(mesh);
+        return mesh;
+      }
+
+      const birdColors = [
+        [0xff3f68, 0xffd166, 0x3bd6ff],
+        [0x367bff, 0x9dff57, 0xff5d42],
+        [0xa33cff, 0xffa43a, 0x42f5c5],
+        [0xff8a24, 0x37e1ff, 0xffec52],
+        [0xf02a9b, 0xbaff44, 0xffb52e]
+      ];
+
+      function makeBird(isEnemy) {
+        const group = new THREE.Group();
+        const colors = isEnemy ? birdColors[Math.floor(Math.random() * birdColors.length)] : [0x20d45a, 0xffd93d, 0xff8126];
+        const body = isEnemy
+          ? new THREE.MeshStandardMaterial({ color: colors[0], roughness: 0.35 })
+          : birdMaterial;
+        const wing = isEnemy
+          ? new THREE.MeshStandardMaterial({ color: colors[1], roughness: 0.38 })
+          : wingMaterial;
+        const beak = isEnemy
+          ? new THREE.MeshStandardMaterial({ color: colors[2], roughness: 0.35 })
+          : beakMaterial;
+        addPart(group, bodyGeometry, body, [0, 0, 0], [1.35, 0.82, 1]);
+        addPart(group, wingGeometry, wing, [-0.08, 0.24, 0.35], [1.15, 0.3, 0.72]);
+        const farWing = addPart(group, wingGeometry, wing, [-0.08, 0.24, -0.35], [1.15, 0.3, 0.72]);
+        addPart(group, beakGeometry, beak, [0.76, 0.02, 0], [1, 0.82, 0.82]).rotation.z = -Math.PI / 2;
+        addPart(group, tailGeometry, wing, [-0.78, 0.08, 0], [1, 0.75, 0.75]).rotation.z = Math.PI / 2;
+        for (const side of [-1, 1]) {
+          addPart(group, eyeGeometry, eyeMaterial, [0.34, 0.19, side * 0.43], [1, 1, 0.75]);
+          addPart(group, pupilGeometry, pupilMaterial, [0.4, 0.19, side * 0.49], [1, 1, 0.8]);
+        }
+        group.userData.wings = [group.children[1], farWing];
+        group.position.y = birdHeight;
+        scene.add(group);
+        return group;
+      }
+
+      const player = makeBird(false);
+      player.visible = false;
+      const keys = new Set();
+      const enemies = [];
+      const bullets = [];
+      const enemyBullets = [];
+      let pointerShooting = false;
+      let pointerLocked = false;
+      let state = "ready";
+      let score = 0;
+      let best = Number(localStorage.getItem("flappyBest") || 0);
+      let health = 3;
+      let shootCooldown = 0;
+      let hurtCooldown = 0;
+      let spawnCooldown = 1.5;
+      let previousTime = 0;
+
+      function resize() {
+        const width = window.innerWidth;
+        const height = window.innerHeight;
+        renderer.setSize(width, height, false);
+        camera.aspect = width / height;
+        camera.updateProjectionMatrix();
+      }
+
+      function updateAim() {
+        aimDirection.set(
+          Math.sin(yaw) * Math.cos(pitch),
+          Math.sin(pitch),
+          -Math.cos(yaw) * Math.cos(pitch)
+        ).normalize();
+      }
+
+      function updateCamera() {
+        camera.position.set(player.position.x, player.position.y + 0.35, player.position.z);
+        camera.lookAt(camera.position.clone().addScaledVector(aimDirection, 20));
+      }
+
+      function setOverlay(title, message, hint, showRestart) {
+        cardTitle.textContent = title;
+        cardMessage.textContent = message;
+        cardHint.textContent = hint;
+        restartMessage.style.display = showRestart ? "block" : "none";
+        overlay.style.display = "grid";
+      }
+
+      function hideOverlay() {
+        overlay.style.display = "none";
+      }
+
+      function removeObjects(list) {
+        list.forEach(item => scene.remove(item.mesh || item));
+        list.length = 0;
+      }
+
+      function resetGame() {
+        removeObjects(enemies);
+        removeObjects(bullets);
+        removeObjects(enemyBullets);
+        player.position.set(0, birdHeight, 7);
+        player.rotation.set(0, 0, 0);
+        score = 0;
+        health = 3;
+        shootCooldown = 0;
+        hurtCooldown = 0;
+        spawnCooldown = 1.5;
+        pointerShooting = false;
+        scoreLabel.textContent = String(score);
+        healthLabel.textContent = String(health);
+      }
+
+      function startGame() {
+        if (state === "ready") {
+          state = "playing";
+          hideOverlay();
+        } else if (state === "gameover") {
+          resetGame();
+          state = "playing";
+          hideOverlay();
+        }
+      }
+
+      function lockMouse() {
+        if (document.pointerLockElement === canvas) return;
+        const request = canvas.requestPointerLock();
+        if (request && typeof request.catch === "function") {
+          request.catch(() => {
+            if (document.pointerLockElement !== canvas) {
+              state = "paused";
+              setOverlay("НУЖНО ЗАКРЕПИТЬ МЫШЬ", "Нажми на игру, чтобы мышь не уходила с экрана", "После этого прицел будет стоять в центре.", false);
+            }
+          });
+        }
+      }
+
+      function makeProjectile(position, velocity, shellColor, coreColor, radius) {
+        const mesh = new THREE.Group();
+        const shell = new THREE.Mesh(
+          new THREE.SphereGeometry(radius, 12, 10),
+          new THREE.MeshStandardMaterial({
+            color: shellColor,
+            emissive: coreColor,
+            emissiveIntensity: 0.24,
+            roughness: 0.28
+          })
+        );
+        const core = new THREE.Mesh(
+          new THREE.SphereGeometry(radius * 0.48, 10, 8),
+          new THREE.MeshBasicMaterial({ color: coreColor })
+        );
+        core.position.z = radius * 0.35;
+        mesh.add(shell, core);
+        mesh.position.copy(position);
+        shell.castShadow = true;
+        scene.add(mesh);
+        return { mesh, velocity };
+      }
+
+      function shoot() {
+        if (state !== "playing" || shootCooldown > 0) return;
+        updateCamera();
+        const direction = aimDirection.clone();
+        const position = camera.position.clone().addScaledVector(direction, 0.75);
+        bullets.push(makeProjectile(position, direction.multiplyScalar(18), 0x11151c, 0xff253d, 0.14));
+        shootCooldown = 0.18;
+      }
+
+      function addEnemy() {
+        const side = Math.floor(Math.random() * 4);
+        const edge = LIMIT - 0.3;
+        const x = side === 0 ? -edge : side === 1 ? edge : Math.random() * edge * 2 - edge;
+        const z = side === 2 ? -edge : side === 3 ? edge : Math.random() * edge * 2 - edge;
+        const mesh = makeBird(true);
+        const canFly = Math.random() >= 0.25;
+        const canShoot = Math.random() >= 0.75;
+        mesh.position.set(x, canFly ? MIN_FLIGHT_HEIGHT + Math.random() * (MAX_FLIGHT_HEIGHT - MIN_FLIGHT_HEIGHT) : birdHeight, z);
+        enemies.push({
+          mesh,
+          canFly,
+          canShoot,
+          speed: 0.9 + Math.random() * 0.45,
+          fireCooldown: 2.2 + Math.random() * 1.3
+        });
+      }
+
+      function damagePlayer() {
+        if (hurtCooldown > 0 || state !== "playing") return;
+        health--;
+        healthLabel.textContent = String(health);
+        hurtCooldown = 1;
+        if (health <= 0) {
+          state = "gameover";
+          setOverlay("ИГРА ОКОНЧЕНА", `Счёт: ${score} · Рекорд: ${best}`, "Птицы атаковали! Попробуй ещё раз.", true);
+        }
+      }
+
+      function updateGame(delta, time) {
+        const movement = new THREE.Vector3(
+          Number(keys.has("ArrowRight")) - Number(keys.has("ArrowLeft")),
+          0,
+          Number(keys.has("ArrowDown")) - Number(keys.has("ArrowUp"))
+        );
+        if (movement.lengthSq() > 0) {
+          movement.normalize().multiplyScalar(7 * delta);
+          player.position.add(movement);
+          player.position.x = THREE.MathUtils.clamp(player.position.x, -LIMIT, LIMIT);
+          player.position.z = THREE.MathUtils.clamp(player.position.z, -LIMIT, LIMIT);
+        }
+        const verticalMovement = Number(keys.has("Space")) - Number(keys.has("ControlLeft")) - Number(keys.has("ControlRight"));
+        player.position.y = THREE.MathUtils.clamp(
+          player.position.y + verticalMovement * 5 * delta,
+          MIN_FLIGHT_HEIGHT,
+          MAX_FLIGHT_HEIGHT
+        );
+
+        updateCamera();
+        if (pointerShooting) shoot();
+        shootCooldown = Math.max(0, shootCooldown - delta);
+        hurtCooldown = Math.max(0, hurtCooldown - delta);
+
+        spawnCooldown -= delta;
+        if (spawnCooldown <= 0) {
+          addEnemy();
+          spawnCooldown = 1.7 + Math.random() * 0.7;
+        }
+
+        enemies.forEach(enemy => {
+          const direction = new THREE.Vector3(
+            player.position.x - enemy.mesh.position.x,
+            player.position.y - enemy.mesh.position.y,
+            player.position.z - enemy.mesh.position.z
+          );
+          direction.normalize();
+          if (enemy.canFly) {
+            enemy.mesh.position.addScaledVector(direction, enemy.speed * delta);
+          }
+          enemy.mesh.rotation.y = -Math.atan2(direction.z, direction.x);
+          enemy.mesh.userData.wings.forEach((wing, index) => {
+            wing.rotation.x = Math.sin(time * 0.012 + index * Math.PI) * 0.35;
+          });
+          if (!enemy.canShoot) return;
+          enemy.fireCooldown -= delta;
+          if (enemy.fireCooldown <= 0) {
+            const shotDirection = new THREE.Vector3(
+              camera.position.x - enemy.mesh.position.x,
+              camera.position.y - enemy.mesh.position.y,
+              camera.position.z - enemy.mesh.position.z
+            ).normalize();
+            const shotPosition = enemy.mesh.position.clone().addScaledVector(shotDirection, 0.75);
+            enemyBullets.push(makeProjectile(shotPosition, shotDirection.multiplyScalar(6), 0xed1834, 0x12141a, 0.17));
+            enemy.fireCooldown = 2.1 + Math.random() * 1.4;
+          }
+        });
+
+        for (let i = bullets.length - 1; i >= 0; i--) {
+          const bullet = bullets[i];
+          bullet.mesh.position.addScaledVector(bullet.velocity, delta);
+          const hitIndex = enemies.findIndex(enemy =>
+            enemy.mesh.position.distanceToSquared(bullet.mesh.position) < 0.7 * 0.7
+          );
+          if (hitIndex !== -1) {
+            scene.remove(enemies[hitIndex].mesh);
+            enemies.splice(hitIndex, 1);
+            scene.remove(bullet.mesh);
+            bullets.splice(i, 1);
+            score++;
+            scoreLabel.textContent = String(score);
+            if (score > best) {
+              best = score;
+              localStorage.setItem("flappyBest", String(best));
+            }
+          } else if (Math.abs(bullet.mesh.position.x) > ARENA || Math.abs(bullet.mesh.position.z) > ARENA) {
+            scene.remove(bullet.mesh);
+            bullets.splice(i, 1);
+          }
+        }
+
+        for (let i = enemyBullets.length - 1; i >= 0; i--) {
+          const bullet = enemyBullets[i];
+          bullet.mesh.position.addScaledVector(bullet.velocity, delta);
+          if (bullet.mesh.position.distanceToSquared(camera.position) < 0.65 * 0.65) {
+            scene.remove(bullet.mesh);
+            enemyBullets.splice(i, 1);
+            damagePlayer();
+          } else if (Math.abs(bullet.mesh.position.x) > ARENA || Math.abs(bullet.mesh.position.z) > ARENA) {
+            scene.remove(bullet.mesh);
+            enemyBullets.splice(i, 1);
+          }
+        }
+
+        const touchingEnemy = enemies.findIndex(enemy => {
+          return enemy.mesh.position.distanceToSquared(player.position) < 0.72 * 0.72;
+        });
+        if (touchingEnemy !== -1) {
+          scene.remove(enemies[touchingEnemy].mesh);
+          enemies.splice(touchingEnemy, 1);
+          damagePlayer();
+        }
+      }
+
+      function animate(time) {
+        requestAnimationFrame(animate);
+        const delta = previousTime ? Math.min((time - previousTime) / 1000, 0.05) : 0;
+        previousTime = time;
+        if (state === "playing") updateGame(delta, time);
+        updateCamera();
+        renderer.render(scene, camera);
+      }
+
+      canvas.addEventListener("mousemove", event => {
+        if (!pointerLocked) return;
+        const sensitivity = 0.0025;
+        yaw -= event.movementX * sensitivity;
+        pitch = THREE.MathUtils.clamp(pitch - event.movementY * sensitivity, -0.85, 0.75);
+        updateAim();
+      });
+      canvas.addEventListener("pointerdown", event => {
+        event.preventDefault();
+        if (event.button === 0) {
+          startGame();
+          lockMouse();
+          pointerShooting = state === "playing";
+          shoot();
+        }
+      });
+      canvas.addEventListener("contextmenu", event => event.preventDefault());
+      window.addEventListener("pointerup", event => {
+        if (event.button === 0) pointerShooting = false;
+      });
+      document.addEventListener("pointerlockchange", () => {
+        pointerLocked = document.pointerLockElement === canvas;
+        crosshair.style.display = state === "playing" ? "block" : "none";
+        if (!pointerLocked) {
+          pointerShooting = false;
+          keys.clear();
+          if (state === "playing") {
+            state = "paused";
+            setOverlay("ПАУЗА", "Мышь больше не закреплена", "Щёлкни, чтобы продолжить", false);
+          }
+        } else if (state === "paused") {
+          state = "playing";
+          hideOverlay();
+        }
+      });
+      document.addEventListener("pointerlockerror", () => {
+        state = "paused";
+        setOverlay("НУЖНО ЗАКРЕПИТЬ МЫШЬ", "Браузер не закрепил мышь", "Щёлкни по игре ещё раз и разреши управление указателем.", false);
+      });
+      window.addEventListener("keydown", event => {
+        if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Space", "ControlLeft", "ControlRight"].includes(event.code)) {
+          event.preventDefault();
+        }
+        if (event.code === "Space" && state === "playing" && pointerLocked) {
+          keys.add(event.code);
+          return;
+        }
+        if (event.code === "Space" && state !== "playing") {
+          startGame();
+          lockMouse();
+          return;
+        }
+        if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "ControlLeft", "ControlRight"].includes(event.code)) {
+          if (state === "ready" || state === "gameover") {
+            startGame();
+            lockMouse();
+          }
+          keys.add(event.code);
+        }
+      });
+      window.addEventListener("keyup", event => {
+        keys.delete(event.code);
+      });
+      window.addEventListener("blur", () => {
+        keys.clear();
+        pointerShooting = false;
+      });
+      window.addEventListener("resize", resize);
+
+      resize();
+      player.position.set(0, birdHeight, 7);
+      setOverlay("ПТИЦА-СТРЕЛОК 3D", "Стрелки — летать по комнате", "Щёлкни для прицела по центру. Пробел — вверх, Ctrl — вниз. ЛКМ — стрелять.", false);
+      requestAnimationFrame(animate);
+    })();
+  </script>
+</body>
+</html>
